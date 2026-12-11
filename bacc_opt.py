@@ -6,7 +6,6 @@ import numpy as np
 import cudaq
 from sklearn.datasets import make_classification
 from sklearn.model_selection import train_test_split
-from concurrent.futures import ThreadPoolExecutor
 
 # =======================
 # running routine on gpu
@@ -91,9 +90,8 @@ class QuantumFunction(torch.autograd.Function):
                                    thetas.tolist())
             return result.expectation()
 
-        # Evaluate batch in parallel
-        with ThreadPoolExecutor() as executor:
-            outs = list(executor.map(eval_single, x_batch))
+        # Sequential: cudaq.observe is not thread safe (a thread pool here segfaults)
+        outs = [eval_single(x) for x in x_batch]
 
         return torch.tensor(outs, dtype=torch.float32, device=x_batch.device).unsqueeze(1)
 
@@ -117,13 +115,12 @@ class QuantumFunction(torch.autograd.Function):
             thetas_plus[i] += shift
             thetas_minus[i] -= shift
 
-            with ThreadPoolExecutor() as executor:
-                exp_plus = list(executor.map(lambda x: eval_single_shifted(x, thetas_plus), x_batch))
-                exp_minus = list(executor.map(lambda x: eval_single_shifted(x, thetas_minus), x_batch))
+            exp_plus = [eval_single_shifted(x, thetas_plus) for x in x_batch]
+            exp_minus = [eval_single_shifted(x, thetas_minus) for x in x_batch]
 
-            # Compute mean over batch and multiply by grad_output (chain rule)
-            grad[i] = ((torch.tensor(exp_plus, device=thetas.device) -
-                        torch.tensor(exp_minus, device=thetas.device)).mean() / 2) * grad_output.mean()
+            # Chain rule: sum over samples of d<Z>/dtheta times that sample's grad_output
+            diff = torch.tensor(exp_plus, device=thetas.device) - torch.tensor(exp_minus, device=thetas.device)
+            grad[i] = (diff / 2 * grad_output.squeeze(1)).sum()
 
         return grad, None
 

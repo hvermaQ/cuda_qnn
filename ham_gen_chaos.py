@@ -2,11 +2,6 @@
 #for now a single Hamiltonian with tunable chaos -- lambda
 
 import cudaq
-from cudaq import rx, ry, rz, cx
-import math
-
-import cudaq
-from cudaq import rx, ry, rz, cx
 import numpy as np
 import math
 
@@ -41,27 +36,27 @@ def integrable_trotter_vqc(lambda_param: float,
         for i in range(n_qubits - 1):
             # XX coupling
             cx(q[i], q[i+1])
-            rx(2 * theta, q[i+1])
+            rx(2.0 * theta, q[i])
             cx(q[i], q[i+1])
 
             # YY coupling
-            ry(math.pi / 2, q[i])
-            ry(math.pi / 2, q[i+1])
+            rz(math.pi / 2, q[i])
+            rz(math.pi / 2, q[i+1])
             cx(q[i], q[i+1])
-            rx(2 * theta, q[i+1])
+            rx(2.0 * theta, q[i])
             cx(q[i], q[i+1])
-            ry(-math.pi / 2, q[i])
-            ry(-math.pi / 2, q[i+1])
+            rz(-math.pi / 2, q[i])
+            rz(-math.pi / 2, q[i+1])
 
             # ZZ coupling
             cx(q[i], q[i+1])
-            rz(2 * theta, q[i+1])
+            rz(2.0 * theta, q[i+1])
             cx(q[i], q[i+1])
 
         # Local Z fields — break integrability, control chaos
         # no variational angle
         for i in range(n_qubits):
-            rz(2 * lambda_param * h[i], q[i])
+            rz(2.0 * lambda_param * h[i], q[i])
 
 # ==========================================================
 # Example usage / sweeping chaos ratio
@@ -89,6 +84,5 @@ if __name__ == "__main__":
         print(f"\nλ = {lam:.3f}, θ̄ = {np.mean(thetas):.3f}, ratio r = {r:.2f}")
 
         # you could run the circuit, sample, or compute expectation values
-        kernel = integrable_trotter_vqc(lam, n_qubits, N_trot, thetas, h)
         # Example: just print or draw for inspection
-        cudaq.draw(kernel)
+        print(cudaq.draw(integrable_trotter_vqc, float(lam), n_qubits, N_trot, thetas, h))

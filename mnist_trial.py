@@ -108,7 +108,7 @@ plt.show()
 
 class QuantumFunction(Function):
     """Allows the quantum circuit to input data, output expectation values
-    and calculate gradients of variational parameters via finite difference"""
+    and calculate gradients of variational parameters via the parameter-shift rule"""
 
     def __init__(self, qubit_count: int, hamiltonian: cudaq.SpinOperator):
         """Define the quantum circuit in CUDA Quantum"""
@@ -158,7 +158,7 @@ class QuantumFunction(Function):
 
     @staticmethod
     def backward(ctx, grad_output):
-        """Backward pass computation via finite difference"""
+        """Backward pass computation via the parameter-shift rule"""
 
         thetas, _ = ctx.saved_tensors
 
@@ -174,7 +174,7 @@ class QuantumFunction(Function):
             thetas_minus[:, i] -= ctx.shift
             exp_vals_minus = ctx.quantum_circuit.run(thetas_minus)
 
-            gradients[:, i] = (exp_vals_plus - exp_vals_minus) / (2 * ctx.shift)
+            gradients[:, i] = (exp_vals_plus - exp_vals_minus) / 2
 
         gradients = torch.mul(grad_output, gradients)
 
@@ -251,8 +251,9 @@ testing_cost = []
 training_accuracy = []
 testing_accuracy = []
 
-hybrid_model.train()
 for epoch in range(epochs):
+
+    hybrid_model.train()  # evaluation below switches dropout off
 
     optimizer.zero_grad()
 

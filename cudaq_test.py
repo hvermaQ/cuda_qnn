@@ -32,7 +32,8 @@ def XXZ_model(lambda_angles: list[float],
               lambda_r: int,
               h: list[float],
               features: list[float],
-              intervention_angles: list[float]):
+              intervention_angles: list[float],
+              measure_x: bool):
     q = cudaq.qvector(n_qubits)
     for i in range(1, n_qubits):
         ry(features[i-1], q[i])
@@ -41,11 +42,11 @@ def XXZ_model(lambda_angles: list[float],
         for _ in range(J_r):
             for i in range(n_qubits - 1):
                 cx(q[i], q[i+1])
-                rx(step_angle, q[i+1])
+                rx(step_angle, q[i])
                 cx(q[i], q[i+1])
-                ry(math.pi/2, q[i]); ry(math.pi/2, q[i+1])
-                cx(q[i], q[i+1]); rx(step_angle, q[i+1]); cx(q[i], q[i+1])
-                ry(-math.pi/2, q[i]); ry(-math.pi/2, q[i+1])
+                rz(math.pi/2, q[i]); rz(math.pi/2, q[i+1])
+                cx(q[i], q[i+1]); rx(step_angle, q[i]); cx(q[i], q[i+1])
+                rz(-math.pi/2, q[i]); rz(-math.pi/2, q[i+1])
                 cx(q[i], q[i+1]); rz(step_angle, q[i+1]); cx(q[i], q[i+1])
         for _ in range(lambda_r):
             for i in range(n_qubits):
@@ -54,8 +55,10 @@ def XXZ_model(lambda_angles: list[float],
             rx(intervention_angles[3*(i-1)], q[i])
             ry(intervention_angles[3*(i-1)+1], q[i])
             rz(intervention_angles[3*(i-1)+2], q[i])
-    mx(q[0])
-    mx(q[1])
+    if measure_x:
+        # rotate q0 and q1 so that a Z measurement reads out X
+        ry(-math.pi/2, q[0])
+        ry(-math.pi/2, q[1])
 
 
 # -----------------------------
@@ -63,12 +66,12 @@ def XXZ_model(lambda_angles: list[float],
 # -----------------------------
 
 state = cudaq.get_state(XXZ_model, lambda_angles, n_qubits, depth, J_r, lambda_r,
-                      h, features, flat_angles)
+                      h, features, flat_angles, False)
 print(state)
 # -----------------------------
 # 2️⃣ Sampling (measurement collapse)
 # -----------------------------
 result = cudaq.sample(XXZ_model, lambda_angles, n_qubits, depth, J_r, lambda_r,
-                      h, features, flat_angles, shots_count=1000, qpu_id='statevector')
-print("Sampled measurement results (post-measurement collapse):")
+                      h, features, flat_angles, True, shots_count=1000).get_marginal_counts([0, 1])
+print("Sampled X-basis results for q0, q1:")
 print(result)

@@ -14,13 +14,11 @@ import math
 
 #n features mapped to n qubits
 #however only one label
-#what to measure: sum of the z expectation values of all qubits
 n_qubits = 4 #also the number of features
 
-#hamiltonian or observle is a sum of z, can be tweaked
+#measure a single qubit: the sum of z over all qubits is conserved by this ansatz,
+#so it would not depend on the variational angles
 hamiltonian = cudaq.spin.z(0)  # measure the z of qubit 0 for label prediction
-for i in range(1, n_qubits):
-    hamiltonian = cudaq.spin.z(i)  # measure the z of qubit i for label prediction
 
 # running routine on GPU
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -28,7 +26,7 @@ cudaq.set_target("nvidia")  # run all quantum circuits on NVIDIA GPU
 
 # generate data for classification
 x_full, y_full = make_classification(
-    n_samples=100, n_features=5, n_informative=5,
+    n_samples=100, n_features=n_qubits, n_informative=n_qubits,
     n_redundant=0, n_clusters_per_class=1, random_state=42
 )
 
@@ -40,6 +38,12 @@ x_train, x_test, y_train, y_test = train_test_split(
     x_full, y_full, test_size=0.2, random_state=42
 )
 
+# Torch tensors, labels reshaped for consistency with torch notations
+x_train = torch.tensor(x_train, dtype=torch.float32).to(device)
+y_train = torch.tensor(y_train, dtype=torch.float32).unsqueeze(1).to(device)
+x_test = torch.tensor(x_test, dtype=torch.float32).to(device)
+y_test = torch.tensor(y_test, dtype=torch.float32).unsqueeze(1).to(device)
+
 # Convert labels from {0,1} to {-1,+1}
 #y_train = 2 * y_train - 1
 #y_test = 2 * y_test - 1
@@ -47,7 +51,7 @@ x_train, x_test, y_train, y_test = train_test_split(
 # Plot the data for clarity
 plt.figure(figsize=(8, 6))
 plt.scatter(x_full[:, 0], x_full[:, 1], c=y_full, cmap='bwr', edgecolors='k')
-plt.title("Synthetic Classification Dataset (5 features), one label")
+plt.title("Synthetic Classification Dataset (4 features), one label")
 plt.xlabel("Feature 1")
 plt.ylabel("Feature 2")
 plt.grid(True)
@@ -68,10 +72,11 @@ def bounded_thetas(raw_params, theta0=0.1, eps_max=0.2):
 #main kernel to tune chaos
 @cudaq.kernel
 def XXZ_model(lambda_param: float,
-                           n_qubits: int,
-                           N_trot: int,
-                           thetas: list[float],
-                           h: list[float]):
+              n_qubits: int,
+              N_trot: int,
+              thetas: list[float],
+              h: list[float],
+              features: list[float]):
     """
     thetas: one variational angle per Trotter step, shared across XX, YY, ZZ
     h: local fields (can be random)
@@ -79,33 +84,37 @@ def XXZ_model(lambda_param: float,
     """
     q = cudaq.qvector(n_qubits)
 
+    #feature encoding
+    for i in range(n_qubits):
+        ry(features[i], q[i])
+
     for k in range(N_trot):
         theta = thetas[k]  # shared angle for this Trotter step
 
         for i in range(n_qubits - 1):
             # XX coupling
             cx(q[i], q[i+1])
-            rx(2 * theta, q[i+1])
+            rx(2.0 * theta, q[i])
             cx(q[i], q[i+1])
 
             # YY coupling
-            ry(np.pi / 2, q[i])
-            ry(np.pi / 2, q[i+1])
+            rz(math.pi/2, q[i])
+            rz(math.pi/2, q[i+1])
             cx(q[i], q[i+1])
-            rx(2 * theta, q[i+1])
+            rx(2.0 * theta, q[i])
             cx(q[i], q[i+1])
-            ry(-np.pi / 2, q[i])
-            ry(-np.pi / 2, q[i+1])
+            rz(-math.pi/2, q[i])
+            rz(-math.pi/2, q[i+1])
 
             # ZZ coupling
             cx(q[i], q[i+1])
-            rz(2 * theta, q[i+1])
+            rz(2.0 * theta, q[i+1])
             cx(q[i], q[i+1])
 
         # Local Z fields — break integrability, control chaos
         # no variational angle
         for i in range(n_qubits):
-            rz(2 * lambda_param * h[i], q[i])
+            rz(2.0 * lambda_param * h[i], q[i])
 
 
 # setting up the classifier and its appendages
@@ -114,16 +123,19 @@ def XXZ_model(lambda_param: float,
 # instantiate torch_autograd for forward and backward passes
 class QuantumFunction(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, thetas, x_batch):
+    def forward(ctx, thetas, x_batch, lambda_param, h):
         ctx.save_for_backward(thetas, x_batch)
-        ctx.shift = np.pi / 2
+        ctx.lambda_param = lambda_param
+        ctx.h = h
+        # Each angle is shared by many gates, so the pi/2 parameter-shift rule does not
+        # apply. Use a central finite difference (expectation values are exact).
+        ctx.shift = 1e-2
 
-        # Sequential evaluation of the batch (safe for GPU)
         outs = []
         for x in x_batch:
-            result = cudaq.observe(vqc_kernel, hamiltonian,
-                                   float(x[0].item()), float(x[1].item()),
-                                   thetas.tolist())
+            result = cudaq.observe(XXZ_model, hamiltonian,
+                                   float(lambda_param), int(n_qubits),
+                                   int(N_trot), thetas.tolist(), h, x.tolist())
             outs.append(result.expectation())
         return torch.tensor(outs, dtype=torch.float32, device=x_batch.device).unsqueeze(1)
 
@@ -131,9 +143,10 @@ class QuantumFunction(torch.autograd.Function):
     def backward(ctx, grad_output):
         thetas, x_batch = ctx.saved_tensors
         shift = ctx.shift
+        lambda_param = ctx.lambda_param
+        h = ctx.h
         grad = torch.zeros_like(thetas, device=thetas.device)
 
-        # Sequential parameter-shift rule
         for i in range(len(thetas)):
             thetas_plus = thetas.clone()
             thetas_minus = thetas.clone()
@@ -142,20 +155,20 @@ class QuantumFunction(torch.autograd.Function):
 
             exp_plus, exp_minus = [], []
             for x in x_batch:
-                r_plus = cudaq.observe(vqc_kernel, hamiltonian,
-                                        float(x[0].item()), float(x[1].item()),
-                                        thetas_plus.tolist())
-                r_minus = cudaq.observe(vqc_kernel, hamiltonian,
-                                         float(x[0].item()), float(x[1].item()),
-                                         thetas_minus.tolist())
+                r_plus = cudaq.observe(XXZ_model, hamiltonian,
+                                       float(lambda_param), int(n_qubits),
+                                       int(N_trot), thetas_plus.tolist(), h, x.tolist())
+                r_minus = cudaq.observe(XXZ_model, hamiltonian,
+                                        float(lambda_param), int(n_qubits),
+                                        int(N_trot), thetas_minus.tolist(), h, x.tolist())
                 exp_plus.append(r_plus.expectation())
                 exp_minus.append(r_minus.expectation())
 
-            # Compute mean over batch and multiply by grad_output (chain rule)
-            grad[i] = ((torch.tensor(exp_plus, device=thetas.device) -
-                        torch.tensor(exp_minus, device=thetas.device)).mean() / 2) * grad_output.mean()
+            # chain rule: sum over samples, weighted by that sample's grad_output
+            diff = torch.tensor(exp_plus, device=thetas.device) - torch.tensor(exp_minus, device=thetas.device)
+            grad[i] = (diff / (2 * shift) * grad_output.squeeze(1)).sum()
 
-        return grad, None
+        return grad, None, None, None
 
 # promote the quantum layer to a NN module
 # define forward pass using the autograd function
@@ -164,8 +177,8 @@ class QuantumLayer(nn.Module):
         super().__init__()
         self.thetas = nn.Parameter(torch.randn(n_params))
 
-    def forward(self, x_batch):
-        return QuantumFunction.apply(self.thetas, x_batch)
+    def forward(self, x_batch, lambda_param, h):
+        return QuantumFunction.apply(self.thetas, x_batch, lambda_param, h)
 
 # use layers as in above to define outputs from a classifier
 class VQCClassifier(nn.Module):
@@ -174,18 +187,15 @@ class VQCClassifier(nn.Module):
         self.q_layer = q_layer
         self.fc = nn.Sigmoid()  # postprocessing layer/ not NN layer: map ⟨Z⟩ → probability
 
-    def forward(self, x):
-        return self.fc(self.q_layer(x)) #apply sigmoid after processing by quantum layer
+    def forward(self, x, lambda_param, h):
+        return self.fc(self.q_layer(x, lambda_param, h)) #apply sigmoid after processing by quantum layer
         #return self.q_layer(x)  # no postprocessing, only expectation value used directly
 
 #accuracy function
-def compute_accuracy(model_of_device, x_true, y_true):
+def compute_accuracy(model_of_device, x_true, y_true, lam, h):
     with torch.no_grad():
-        # Forward pass to get probabilities
-        probs = model_of_device(x_true)
-        # Convert probabilities to discrete labels using 0.5 threshold
+        probs = model_of_device(x_true, lam, h)
         predicted_labels = (probs >= 0.5).int()
-        # Compare with true labels and compute accuracy
         correct = (predicted_labels == y_true.int()).sum().item()
         accuracy = correct / len(y_true)
     return accuracy
@@ -226,24 +236,17 @@ for lam in lambdas:
 
     for epoch in range(20):
         optimizer.zero_grad()
-        outputs = model(x_train)
+        outputs = model(x_train, lam, h)
         loss = criterion(outputs, y_train)
         loss.backward()
         optimizer.step()
 
     # Evaluate accuracy
-    with torch.no_grad():
-    # Forward pass to get probabilities
-        probs = model(x_test)
-        # Convert probabilities to discrete labels using 0.5 threshold
-        predicted_labels = (probs >= 0.5).int()
-        # Compare with true labels and compute accuracy
-        correct = (predicted_labels == y_test.int()).sum().item()
-        accuracy = correct / len(y_test)
+    acc = compute_accuracy(model, x_test, y_test, lam, h)
 
     #writing in the traces
     final_losses.append(loss.item())
-    final_accuracies.append(accuracy)
+    final_accuracies.append(acc)
 
     print(f"Final Loss: {loss.item():.4f}, Accuracy: {acc:.3f}")
 

@@ -37,7 +37,8 @@ def XXZ_model(lambda_angles: list[float],  # list of lambda angles, one per Trot
               J_r: int,                 # repetitions of J (exchange) subcircuit
               lambda_r: int,             # repetitions of lambda (field) subcircuit
               h: list[float],             # onsite field coefficients
-              features: list[float]):     # input features for system qubits
+              features: list[float],      # input features for system qubits
+              intervention_angles: list[float]):  # 3 per system qubit per Trotter step
 
     q = cudaq.qvector(n_qubits)
 
@@ -55,17 +56,17 @@ def XXZ_model(lambda_angles: list[float],  # list of lambda angles, one per Trot
             for i in range(n_qubits - 1):
                 # XX term
                 cx(q[i], q[i+1])
-                rx(step_angle, q[i+1])
+                rx(step_angle, q[i])
                 cx(q[i], q[i+1])
 
                 # YY term
-                ry(math.pi/2, q[i])
-                ry(math.pi/2, q[i+1])
+                rz(math.pi/2, q[i])
+                rz(math.pi/2, q[i+1])
                 cx(q[i], q[i+1])
-                rx(step_angle, q[i+1])
+                rx(step_angle, q[i])
                 cx(q[i], q[i+1])
-                ry(-math.pi/2, q[i])
-                ry(-math.pi/2, q[i+1])
+                rz(-math.pi/2, q[i])
+                rz(-math.pi/2, q[i+1])
 
                 # ZZ term
                 cx(q[i], q[i+1])
@@ -79,12 +80,10 @@ def XXZ_model(lambda_angles: list[float],  # list of lambda angles, one per Trot
 
         # --- random unitary interventions on system qubits ---
         for i in range(1, n_qubits):
-            rand_angle_x = rng.uniform(0, 2*math.pi)
-            rand_angle_y = rng.uniform(0, 2*math.pi)
-            rand_angle_z = rng.uniform(0, 2*math.pi)
-            rx(rand_angle_x, q[i])
-            ry(rand_angle_y, q[i])
-            rz(rand_angle_z, q[i])
+            idx = 3 * (t * (n_qubits - 1) + (i - 1))
+            rx(intervention_angles[idx], q[i])
+            ry(intervention_angles[idx + 1], q[i])
+            rz(intervention_angles[idx + 2], q[i])
 
 
 #preprocess the number of relative trotter repetitions based on the ratio being explored
@@ -113,6 +112,9 @@ ratio = 1.0 #fiducial for chaos
 J_r, lambda_r = 1, 1
 h = [0.1] * n_qubits
 
+# Random interventions, drawn on the host and kept fixed for all inputs
+intervention_angles = [rng.uniform(0, 2*math.pi) for _ in range(3 * n_features * depth)]
+
 # -----------------------------
 # Generate input dataset
 # -----------------------------
@@ -127,11 +129,11 @@ fidelities = []
 # Fidelity calculation
 
 def fidelity(state1, state2):
-    return abs(np.vdot(state1, state2))**2
+    return abs(state1.overlap(state2))**2
 
 for orig_features, pert_features in zip(features_dataset, perturbed_dataset):
     # simulate original state
-    sv_orig = cudaq.sample(
+    sv_orig = cudaq.get_state(
         XXZ_model,
         lambda_angles,
         n_qubits,
@@ -139,10 +141,11 @@ for orig_features, pert_features in zip(features_dataset, perturbed_dataset):
         J_r,
         lambda_r,
         h,
-        orig_features
+        orig_features,
+        intervention_angles
     )
     # simulate perturbed state
-    sv_pert = cudaq.sample(
+    sv_pert = cudaq.get_state(
         XXZ_model,
         lambda_angles,
         n_qubits,
@@ -150,7 +153,8 @@ for orig_features, pert_features in zip(features_dataset, perturbed_dataset):
         J_r,
         lambda_r,
         h,
-        pert_features
+        pert_features,
+        intervention_angles
     )
     # fidelity as butterfly-effect metric
     F = fidelity(sv_orig, sv_pert)

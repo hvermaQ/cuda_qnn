@@ -125,9 +125,9 @@ class QuantumFunction(torch.autograd.Function):
                 exp_plus.append(r_plus.expectation())
                 exp_minus.append(r_minus.expectation())
 
-            # Compute mean over batch and multiply by grad_output (chain rule)
-            grad[i] = ((torch.tensor(exp_plus, device=thetas.device) -
-                        torch.tensor(exp_minus, device=thetas.device)).mean() / 2) * grad_output.mean()
+            # Chain rule: sum over samples of d<Z>/dtheta times that sample's grad_output
+            diff = torch.tensor(exp_plus, device=thetas.device) - torch.tensor(exp_minus, device=thetas.device)
+            grad[i] = (diff / 2 * grad_output.squeeze(1)).sum()
 
         return grad, None
 

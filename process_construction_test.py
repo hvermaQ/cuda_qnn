@@ -67,16 +67,16 @@ def XXZ_model(lambda_angles: list[float],
         for _ in range(J_r):
             for i in range(n_qubits - 1):
                 cx(q[i], q[i+1])
-                rx(step_angle, q[i+1])
+                rx(step_angle, q[i])
                 cx(q[i], q[i+1])
 
-                ry(math.pi/2, q[i])
-                ry(math.pi/2, q[i+1])
+                rz(math.pi/2, q[i])
+                rz(math.pi/2, q[i+1])
                 cx(q[i], q[i+1])
-                rx(step_angle, q[i+1])
+                rx(step_angle, q[i])
                 cx(q[i], q[i+1])
-                ry(-math.pi/2, q[i])
-                ry(-math.pi/2, q[i+1])
+                rz(-math.pi/2, q[i])
+                rz(-math.pi/2, q[i+1])
 
                 cx(q[i], q[i+1])
                 rz(step_angle, q[i+1])

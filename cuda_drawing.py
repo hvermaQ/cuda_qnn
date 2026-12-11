@@ -40,8 +40,21 @@ def XXZ_model(lambda_angles: list[float],
     for t in range(N_trot):
         step = lambda_angles[t]
         for i in range(n_qubits-1):
+            # XX
             cx(q[i], q[i+1])
-            rx(step, q[i+1])
+            rx(step, q[i])
+            cx(q[i], q[i+1])
+            # YY
+            rz(math.pi/2, q[i])
+            rz(math.pi/2, q[i+1])
+            cx(q[i], q[i+1])
+            rx(step, q[i])
+            cx(q[i], q[i+1])
+            rz(-math.pi/2, q[i])
+            rz(-math.pi/2, q[i+1])
+            # ZZ
+            cx(q[i], q[i+1])
+            rz(step, q[i+1])
             cx(q[i], q[i+1])
 
         for i in range(n_qubits):
@@ -52,9 +65,7 @@ def XXZ_model(lambda_angles: list[float],
             ry(intervention_angles[3*(i-1)+1], q[i])
             rz(intervention_angles[3*(i-1)+2], q[i])
 
-    # Measure each system qubit individually
-    mx(q[1])
-    mx(q[2])
+    # No measurement here, so get_state returns the state before any collapse
 
 
 # -----------------------------
@@ -68,7 +79,7 @@ print("Statevector amplitudes (full 3-qubit state):", sv)
 # -----------------------------
 # 2️⃣ System-qubit probabilities (trace out bath)
 # -----------------------------
-sv = sv.reshape([2,2,2])  # q0, q1, q2
+sv = sv.reshape([2,2,2], order='F')  # q0, q1, q2 (q0 is the lowest bit of the index)
 rho_system = np.sum(np.abs(sv)**2, axis=0).flatten()
 print("\nSystem-qubit probabilities (q1,q2):")
 for i, p in enumerate(rho_system):
@@ -79,7 +90,7 @@ for i, p in enumerate(rho_system):
 # -----------------------------
 sample_counts = cudaq.sample(XXZ_model, lambda_angles, n_qubits, depth,
                              J_r, lambda_r, h, features, flat_angles,
-                             shots_count=shots)
+                             shots_count=shots).get_marginal_counts([1, 2])
 print("\nSampled counts (system qubits):")
 for k, v in sample_counts.items():
     # Handle tuple or string keys

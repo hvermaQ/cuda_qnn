@@ -1,3 +1,4 @@
+import os
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -123,9 +124,9 @@ class QuantumFunction(torch.autograd.Function):
                                         thetas_minus.tolist(), depth)
                 exp_plus[idx] = r_plus.expectation() #expectation value for positive shift
                 exp_minus[idx] = r_minus.expectation() #expectation value for negative shift
-            #take mean of the gradient for all datapoints at each angle
-            # parameter-shift rule to compute d<Z>/dtheta
-            grad[i] = ((exp_plus - exp_minus).mean() / 2) * grad_output.mean()
+            # parameter-shift rule gives d<Z>/dtheta for each sample
+            # chain rule: sum over samples, weighted by that sample's grad_output
+            grad[i] = ((exp_plus - exp_minus) / 2 * grad_output.squeeze(1)).sum()
         return grad, None, None
 
 # promote the quantum layer to a NN module
@@ -206,5 +207,6 @@ plt.xlabel("Circuit Depth")
 plt.ylabel("Test Accuracy")
 plt.title("Effect of Circuit Depth on VQC Accuracy")
 plt.grid(True)
+os.makedirs("figs", exist_ok=True)
 plt.savefig("figs/trial_circuit.png")
 plt.show()

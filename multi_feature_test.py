@@ -90,27 +90,27 @@ def XXZ_model(lambda_param: float,
         for i in range(n_qubits - 1):
             # XX coupling
             cx(q[i], q[i+1])
-            rx(2 * theta, q[i+1])
+            rx(2.0 * theta, q[i])
             cx(q[i], q[i+1])
 
             # YY coupling
-            ry(math.pi/2, q[i])
-            ry(math.pi/2, q[i+1])
+            rz(math.pi/2, q[i])
+            rz(math.pi/2, q[i+1])
             cx(q[i], q[i+1])
-            rx(2 * theta, q[i+1])
+            rx(2.0 * theta, q[i])
             cx(q[i], q[i+1])
-            ry(-math.pi/2, q[i])
-            ry(-math.pi/2, q[i+1])
+            rz(-math.pi/2, q[i])
+            rz(-math.pi/2, q[i+1])
 
             # ZZ coupling
             cx(q[i], q[i+1])
-            rz(2 * theta, q[i+1])
+            rz(2.0 * theta, q[i+1])
             cx(q[i], q[i+1])
 
         # Local Z fields — break integrability, control chaos
         # no variational angle
         for i in range(n_qubits):
-            rz(2 * lambda_param * h[i], q[i])
+            rz(2.0 * lambda_param * h[i], q[i])
 
 
 # setting up the classifier and its appendages
@@ -123,7 +123,9 @@ class QuantumFunction(torch.autograd.Function):
         ctx.save_for_backward(thetas, x_batch)
         ctx.lambda_param = lambda_param
         ctx.h = h
-        ctx.shift = np.pi / 2
+        # Each angle is shared by many gates, so the pi/2 parameter-shift rule does not
+        # apply. Use a central finite difference (expectation values are exact).
+        ctx.shift = 1e-2
 
         outs = []
         for x in x_batch:
@@ -158,8 +160,9 @@ class QuantumFunction(torch.autograd.Function):
                 exp_plus.append(r_plus.expectation())
                 exp_minus.append(r_minus.expectation())
 
-            grad[i] = ((torch.tensor(exp_plus, device=thetas.device) -
-                        torch.tensor(exp_minus, device=thetas.device)).mean() / 2) * grad_output.mean()
+            # chain rule: sum over samples, weighted by that sample's grad_output
+            diff = torch.tensor(exp_plus, device=thetas.device) - torch.tensor(exp_minus, device=thetas.device)
+            grad[i] = (diff / (2 * shift) * grad_output.squeeze(1)).sum()
 
         return grad, None, None, None
 

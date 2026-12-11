@@ -27,23 +27,23 @@ def XXZ_model(lambda_angle: float,
         for i in range(n_qubits - 1):
             # XX
             cx(q[i], q[i+1])
-            rx(lambda_angle, q[i+1])
+            rx(lambda_angle, q[i])
             cx(q[i], q[i+1])
             # YY
-            ry(math.pi/2, q[i])
-            ry(math.pi/2, q[i+1])
+            rz(math.pi/2, q[i])
+            rz(math.pi/2, q[i+1])
             cx(q[i], q[i+1])
-            rx(lambda_angle, q[i+1])
+            rx(lambda_angle, q[i])
             cx(q[i], q[i+1])
-            ry(-math.pi/2, q[i])
-            ry(-math.pi/2, q[i+1])
+            rz(-math.pi/2, q[i])
+            rz(-math.pi/2, q[i+1])
             # ZZ
             cx(q[i], q[i+1])
             rz(lambda_angle, q[i+1])
             cx(q[i], q[i+1])
         for _ in range(lambda_repeat):
             for i in range(n_qubits):
-                rz(2*h[i], q[i])
+                rz(2.0 * h[i], q[i])
 
 # Chaos metric 1: variance of <Z>
 def compute_variance_metric(lambda_angle, h, lambda_repeat):
@@ -76,18 +76,18 @@ def compute_entropy_metric(lambda_angle, h, lambda_repeat, n_shots=200):
 
         # Sample the kernel
         sampler = cudaq.sample(XXZ_model,
-                               n_shots,
                                lambda_angle,
                                n_qubits,
                                N_trot,
                                lambda_repeat,
                                h,
-                               features)
+                               features,
+                               shots_count=n_shots)
 
-        counts = sampler.counts
+        counts = dict(sampler.items())
         qubit_probs = []
         for i in range(n_qubits):
-            p0 = sum(v for k,v in counts.items() if k[n_qubits-1-i]=='0') / n_shots
+            p0 = sum(v for k,v in counts.items() if k[i]=='0') / n_shots
             p1 = 1 - p0
             p0 = max(p0, 1e-12)
             p1 = max(p1, 1e-12)
